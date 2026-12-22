@@ -14,6 +14,7 @@ Tudo roda no próprio computador. A imagem não é gravada nem enviada.
 2. O modelo procura os EPIs em cada quadro da câmera.
 3. Um EPI só é confirmado depois de aparecer em vários quadros seguidos. Isso evita liberar por um acerto isolado.
 4. O painel mostra **ACESSO LIBERADO**, **CONFERINDO...** ou **ACESSO BLOQUEADO**, com a lista do que falta.
+5. Quando a pessoa sai, a decisão entra no [histórico](#histórico).
 
 | Cargo | EPIs obrigatórios |
 |---|---|
@@ -48,16 +49,42 @@ O modelo treinado não vem no repositório. Coloque o seu em `modelo/epi.pt`: um
 | `--fullscreen` | Abre em tela cheia |
 | `--som` | Toca um bipe quando falta EPI e quando libera |
 
-Teclas: **F** liga e desliga a tela cheia, **Q** volta ao menu. O botão **AJUDA** do menu explica as cores e o que fazer quando algo não é visto.
+Teclas: **R** registra a situação de agora no histórico, **F** liga e desliga a tela cheia, **Q** volta ao menu. O botão **AJUDA** do menu explica as cores e o que fazer quando algo não é visto.
+
+## Histórico
+
+O botão **HISTÓRICO** do menu mostra as conferências, com totais, filtros por período, cargo e situação, e os EPIs que mais faltam.
+
+![Histórico com totais, lista de conferências e os EPIs que mais faltam](docs/historico.png)
+
+- Cada pessoa vira uma linha, gravada 2 segundos depois que ela sai da câmera. Vale o melhor momento dela.
+- Quem passa sem **nenhum** EPI não é percebido, porque o modelo procura EPIs e não pessoas. Nesse caso, aperte **R**.
+- Ficam gravados só a data, o cargo, a situação e o que faltou. Não há imagem nem nome.
+- Se o banco cair, a conferência continua e a tela avisa que não gravou.
+
+### Trocar o banco
+
+Sem configurar nada, o histórico fica em `historico.db`, um arquivo SQLite. Para usar PostgreSQL:
+
+```bash
+pip install "psycopg[binary]"
+export DATABASE_URL=postgres://usuario:senha@servidor:5432/epi    # no Windows: set DATABASE_URL=...
+python detector_epi.py
+```
+
+As tabelas são criadas ao abrir. Nenhum código muda, e os testes rodam nos dois bancos a cada envio. Os registros antigos continuam no arquivo SQLite. Todo acesso ao banco passa por `historico.py`.
 
 ## Estrutura
 
 | Arquivo | O que tem |
 |---|---|
 | `detector_epi.py` | Câmera, painel, menu e Ajuda |
-| `filtro.py` | Regras de confirmação, sem câmera nem tela |
+| `filtro.py` | Regras de confirmação e de quando registrar, sem câmera nem tela |
+| `historico.py` | Banco do histórico |
+| `tela_historico.py` | Janela do histórico |
+| `cores.py` | Paleta |
 | `modelo/` | Onde entra o modelo treinado (`epi.pt`), que não vem no repositório |
-| `testes/` | Testes das regras: `python -m unittest` |
+| `testes/` | Testes das regras, do histórico e da janela: `python -m unittest` |
 
 ## Limites
 

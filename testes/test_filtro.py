@@ -1,6 +1,6 @@
 import unittest
 
-from filtro import JANELA_FRAMES, Confirmador, iou, nms_por_classe, situacao
+from filtro import JANELA_FRAMES, Confirmador, Passagem, iou, nms_por_classe, situacao
 
 CAPACETE, LUVAS = 0, 2
 
@@ -51,6 +51,50 @@ class SituacaoTest(unittest.TestCase):
         self.assertEqual(situacao([0, 1], {0: .9}, {1}), "aguardando")
         self.assertEqual(situacao([0, 1], {0: .9}, set()), "bloqueado")
         self.assertEqual(situacao([0, 1], {}, {1}), "bloqueado")
+
+
+class PassagemTest(unittest.TestCase):
+    def passar(self, p, inicio, quadros, vistos, confirmados=()):
+        """10 quadros por segundo. Devolve as decisões que saíram."""
+        saidas = [p.atualizar(inicio + i / 10, vistos, confirmados) for i in range(quadros)]
+        return [s for s in saidas if s is not None]
+
+    def test_uma_decisao_por_pessoa(self):
+        p = Passagem([CAPACETE, LUVAS])
+        self.assertEqual(self.passar(p, 0, 30, {CAPACETE}, {CAPACETE}), [])
+        self.assertEqual(self.passar(p, 3, 100, {}, {}), [{LUVAS}])
+        self.assertEqual(self.passar(p, 20, 30, {CAPACETE, LUVAS}, {CAPACETE, LUVAS}), [])
+        self.assertEqual(self.passar(p, 23, 100, {}, {}), [set()])
+
+    def test_vale_o_melhor_momento(self):
+        p = Passagem([CAPACETE, LUVAS])
+        self.passar(p, 0, 10, {CAPACETE}, {CAPACETE})
+        self.passar(p, 1, 10, {CAPACETE, LUVAS}, {CAPACETE, LUVAS})
+        self.passar(p, 2, 10, {LUVAS}, {LUVAS})
+        self.assertEqual(p.encerrar(), set())
+
+    def test_sumico_curto_nao_vira_outra_pessoa(self):
+        p = Passagem([CAPACETE])
+        self.passar(p, 0, 10, {CAPACETE})
+        self.assertEqual(self.passar(p, 1, 15, {}), [])
+        self.passar(p, 2.5, 10, {CAPACETE}, {CAPACETE})
+        self.assertEqual(self.passar(p, 3.5, 50, {}), [set()])
+
+    def test_deteccao_solta_e_camera_vazia_nao_registram(self):
+        p = Passagem([CAPACETE])
+        self.assertEqual(self.passar(p, 0, 100, {}), [])
+        self.passar(p, 10, 2, {LUVAS})
+        self.assertEqual(self.passar(p, 11, 50, {}), [])
+        self.assertIsNone(p.encerrar())
+
+    def test_registro_manual_nao_repete(self):
+        p = Passagem([CAPACETE])
+        self.assertEqual(p.registrar_agora({}), {CAPACETE})  # ninguém com EPI na câmera
+        self.passar(p, 0, 10, {CAPACETE}, {CAPACETE})
+        self.assertEqual(p.registrar_agora({CAPACETE}), set())
+        self.assertEqual(self.passar(p, 1, 50, {}), [])
+        self.passar(p, 10, 10, {CAPACETE}, {CAPACETE})
+        self.assertEqual(p.encerrar(), set())
 
 
 if __name__ == "__main__":

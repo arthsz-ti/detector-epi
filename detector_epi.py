@@ -16,10 +16,13 @@ import tkinter as tk
 import threading
 import sys
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
-from filtro import Confirmador, nms_por_classe, situacao
+from cores import (AMBAR, APOIO, AZUL, AZUL_ESC, BORDA, FUNDO, MARINHO, TEXTO,
+                   VERDE, VERMELHO)
+from filtro import Confirmador, Passagem, nms_por_classe, situacao
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -82,6 +85,9 @@ NOME_EPI = {
     4: "Oculos Prot.",
 }
 
+# O OpenCV não escreve acento na imagem; o histórico escreve.
+NOME_NO_HISTORICO = {**NOME_EPI, 3: "Máscara", 4: "Óculos"}
+
 LUVA_AREA_MINIMA_PCT = 0.010
 
 EPIS_COM_AREA_MINIMA = {2}
@@ -95,26 +101,15 @@ EPIS_POR_CARGO = {
 }
 
 # ─── Cores ─────────────────────────────────────────────────────────────────────
-# Azul para ação, azul-marinho no cabeçalho, cinza-azulado no fundo.
-# Verde, âmbar e vermelho são só para status.
-
-AZUL     = "#2563EB"
-AZUL_ESC = "#1D4ED8"
-MARINHO  = "#0B1324"
-FUNDO    = "#F1F5F9"
-BORDA    = "#CBD5E1"
-TEXTO    = "#0F172A"
-APOIO    = "#475569"
-
 def bgr(cor):
     """'#RRGGBB' para a ordem azul, verde, vermelho que o OpenCV usa."""
     return tuple(int(cor[i:i + 2], 16) for i in (5, 3, 1))
 
 COR_AZUL       = bgr(AZUL)
 COR_MARINHO    = bgr(MARINHO)
-COR_OK         = bgr("#15803D")
-COR_ALERTA     = bgr("#DC2626")
-COR_AGUARDANDO = bgr("#B45309")
+COR_OK         = bgr(VERDE)
+COR_ALERTA     = bgr(VERMELHO)
+COR_AGUARDANDO = bgr(AMBAR)
 COR_FRACO      = bgr("#94A3B8")
 COR_FUNDO      = bgr("#F8FAFC")
 COR_BORDA      = bgr(BORDA)
@@ -156,6 +151,13 @@ def desenhar_botao_voltar(img):
     cv2.arrowedLine(img, (ax+20, ay), (ax, ay), COR_TEXTO, 2, tipLength=0.4)
     texto(img, "VOLTAR", ax+28, ay+5, 0.48, COR_TEXTO)
     return (x1, y1, x2, y2)
+
+def desenhar_recado(img, recado):
+    """Confirma na tela, ao lado do botão VOLTAR, o que foi para o histórico."""
+    h = img.shape[0]
+    (tw, _), _ = cv2.getTextSize(recado, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 1)
+    cv2.rectangle(img, (174, h-48), (174+tw+24, h-14), COR_MARINHO, -1)
+    texto(img, recado, 186, h-26, 0.48, COR_BRANCO)
 
 def ponto_no_botao(x, y, btn):
     return btn[0] <= x <= btn[2] and btn[1] <= y <= btn[3]
@@ -292,7 +294,7 @@ def desenhar_painel(img, cargo, epis_obrigatorios, epis_conf, epis_aguardando,
     # ── Rodapé ────────────────────────────────────────────────────────────────
     cv2.line(img, (w-pw+1, h-28), (w, h-28), COR_BORDA, 1)
     texto(img, f"{fps:.0f} fps", px, h-10, 0.32, COR_APOIO)
-    hint = "F tela cheia   Q voltar"
+    hint = "R registrar  F tela cheia  Q voltar"
     tw_h = cv2.getTextSize(hint, cv2.FONT_HERSHEY_SIMPLEX, 0.30, 1)[0][0]
     texto(img, hint, pw2-tw_h, h-10, 0.30, COR_APOIO)
 
@@ -311,7 +313,15 @@ Verde      EPI confirmado.
 Vermelho   EPI obrigatório que não apareceu.
 Cinza      EPI que não é exigido para o cargo, ou visto com pouca certeza.
 
+HISTÓRICO
+Cada pessoa que passa vira uma linha no HISTÓRICO, gravada 2 segundos depois
+que ela sai da câmera. Vale o melhor momento: se todos os EPIs chegaram a
+ser confirmados, entra como liberado.
+Quem passa sem NENHUM EPI não é percebido, porque o programa procura EPIs e
+não pessoas. Nesse caso, aperte R para registrar na hora.
+
 TECLAS
+R   registra a situação de agora no histórico
 F   liga e desliga a tela cheia
 Q   volta para a escolha do cargo
 
@@ -322,7 +332,8 @@ Luva não confirma: mostre a mão mais perto da câmera.
 
 ATENÇÃO
 O sistema pode errar. Ele ajuda na conferência, mas não substitui a
-verificação feita por uma pessoa. A imagem não é gravada nem enviada.
+verificação feita por uma pessoa. A imagem não é gravada nem enviada. O
+histórico guarda só data, cargo, situação e os EPIs que faltaram.
 Deixe uma pessoa por vez na frente da câmera: o painel junta os EPIs de
 todo mundo que aparece.
 """
@@ -344,11 +355,29 @@ def abrir_ajuda(pai):
     return janela
 
 
-def selecionar_cargo():
+def abrir_historico():
+    """Banco com problema não impede a conferência: ela só roda sem gravar."""
+    try:
+        from historico import Historico
+        return Historico()
+    except Exception as erro:
+        print(f"[ERRO] Histórico desligado: {erro}")
+        return None
+
+
+def mostrar_historico(pai, historico):
+    if historico is None:
+        messagebox.showerror("Histórico", "O banco do histórico não abriu.\nVeja o motivo no terminal.", parent=pai)
+        return
+    from tela_historico import TelaHistorico
+    TelaHistorico(pai, historico, EPIS_POR_CARGO)
+
+
+def selecionar_cargo(historico=None):
     escolha = {"valor": None}
     root = tk.Tk()
     root.title("Detector de EPI")
-    root.geometry("500x400")
+    root.geometry("600x400")
     root.resizable(False, False)
     root.configure(bg=FUNDO)
 
@@ -390,6 +419,10 @@ def selecionar_cargo():
               bg=AZUL, fg="#ffffff", font=("Consolas", 11, "bold"),
               padx=16, pady=8, relief="flat", cursor="hand2",
               activebackground=AZUL_ESC, activeforeground="#ffffff").pack(side="left", padx=10)
+    tk.Button(frame_btn, text=" HISTÓRICO ", command=lambda: mostrar_historico(root, historico),
+              bg="#ffffff", fg=AZUL_ESC, font=("Consolas", 10),
+              padx=14, pady=8, relief="flat", cursor="hand2",
+              activebackground=BORDA).pack(side="left", padx=10)
     tk.Button(frame_btn, text="  AJUDA  ", command=lambda: abrir_ajuda(root),
               bg="#ffffff", fg=AZUL_ESC, font=("Consolas", 10),
               padx=14, pady=8, relief="flat", cursor="hand2",
@@ -408,10 +441,10 @@ def selecionar_cargo():
 
 # ─── Loop de detecção ──────────────────────────────────────────────────────────
 
-def rodar_deteccao(cargo, camera_idx=CAMERA_INDEX, fullscreen=False, video=None, som=False):
+def rodar_deteccao(cargo, camera_idx=CAMERA_INDEX, fullscreen=False, video=None, som=False, historico=None):
     nomes = [NOME_EPI[i] for i in EPIS_POR_CARGO[cargo]]
     print(f"\n[INFO] Cargo: {cargo}  |  EPIs: {', '.join(nomes)}")
-    print("[INFO] F = tela cheia/normal  |  Q = voltar ao menu\n")
+    print("[INFO] F = tela cheia/normal  |  R = registrar agora  |  Q = voltar ao menu\n")
 
     if not os.path.isfile(MODELO):
         print("[ERRO] Falta o modelo treinado em modelo/epi.pt. Veja o README.")
@@ -432,6 +465,24 @@ def rodar_deteccao(cargo, camera_idx=CAMERA_INDEX, fullscreen=False, video=None,
         return False
 
     confirmador = Confirmador(len(CLASS_NAMES))
+
+    passagem = Passagem(epis_obrigatorios)
+    # Em outra thread: um banco lento não pode travar o vídeo.
+    gravador = ThreadPoolExecutor(max_workers=1)
+    recado = {"texto": "", "ate": 0.0}
+
+    def gravar(faltando):
+        try:
+            historico.registrar(cargo, faltando)
+            recado["texto"] = "Registrado: " + ("BLOQUEADO" if faltando else "LIBERADO")
+        except Exception as erro:
+            print(f"[ERRO] Não gravou no histórico: {erro}")
+            recado["texto"] = "Nao gravou no historico"
+        recado["ate"] = time.time() + 2.5
+
+    def registrar(falta):
+        if falta is not None and historico is not None:
+            gravador.submit(gravar, [NOME_NO_HISTORICO[i] for i in sorted(falta)])
 
     ultimo_log   = 0.0
     voltar       = False
@@ -493,6 +544,7 @@ def rodar_deteccao(cargo, camera_idx=CAMERA_INDEX, fullscreen=False, video=None,
                     conf_frame[cls] = conf
 
         epis_conf, epis_aguardando = confirmador.atualizar(conf_frame, epis_obrigatorios)
+        registrar(passagem.atualizar(agora, conf_frame, epis_conf))
 
         for cls, conf, x1, y1, x2, y2 in deteccoes_filtradas:
             limiar = CONFIANCA_POR_CLASSE.get(cls, 0.55)
@@ -511,6 +563,8 @@ def rodar_deteccao(cargo, camera_idx=CAMERA_INDEX, fullscreen=False, video=None,
         desenhar_painel(frame, cargo, epis_obrigatorios, epis_conf, epis_aguardando,
                         fps=fps_atual, conf_suave=confirmador.conf_suave)
         btn_rect = desenhar_botao_voltar(frame)
+        if agora < recado["ate"]:
+            desenhar_recado(frame, recado["texto"])
 
         bloqueado = situacao(epis_obrigatorios, epis_conf, epis_aguardando) != "liberado"
         if bloqueado:
@@ -537,6 +591,8 @@ def rodar_deteccao(cargo, camera_idx=CAMERA_INDEX, fullscreen=False, video=None,
         if tecla == ord("q") or clicou["flag"]:
             voltar = True
             break
+        elif tecla in (ord("r"), ord("R")):
+            registrar(passagem.registrar_agora(epis_conf))
         elif tecla in (ord("f"), ord("F")):
             is_fullscreen = not is_fullscreen
             prop = cv2.WINDOW_FULLSCREEN if is_fullscreen else cv2.WINDOW_NORMAL
@@ -544,6 +600,8 @@ def rodar_deteccao(cargo, camera_idx=CAMERA_INDEX, fullscreen=False, video=None,
             if not is_fullscreen:
                 cv2.resizeWindow(titulo, 1280, 720)
 
+    registrar(passagem.encerrar())
+    gravador.shutdown()  # espera a última gravação
     cap.release()
     cv2.destroyAllWindows()
     return voltar
@@ -562,17 +620,18 @@ if __name__ == "__main__":
     parser.add_argument("--som",        action="store_true",
                         help="toca um bipe quando falta EPI e quando libera")
     args = parser.parse_args()
+    historico = abrir_historico()
 
     if args.cargo:
         rodar_deteccao(args.cargo, camera_idx=args.camera, fullscreen=args.fullscreen,
-                       video=args.video, som=args.som)
+                       video=args.video, som=args.som, historico=historico)
     else:
         while True:
-            cargo = selecionar_cargo()
+            cargo = selecionar_cargo(historico)
             if cargo is None:
                 print("[INFO] Encerrando.")
                 break
             if not rodar_deteccao(cargo, camera_idx=args.camera,
                                   fullscreen=args.fullscreen,
-                                  video=args.video, som=args.som):
+                                  video=args.video, som=args.som, historico=historico):
                 break

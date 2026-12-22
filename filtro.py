@@ -107,3 +107,47 @@ class Confirmador:
             elif positivos:
                 aguardando.add(idx)
         return confirmados, aguardando
+
+
+class Passagem:
+    """Transforma os quadros de uma pessoa em UMA decisão, dada quando ela sai da câmera.
+
+    Uma passagem começa quando qualquer EPI aparece e termina depois de `espera`
+    segundos sem ver nenhum. Vale o melhor momento dela: se em algum quadro todos os
+    obrigatórios estavam confirmados, nada faltou.
+    """
+
+    QUADROS_MINIMOS = 5  # menos que isso é detecção solta, não uma pessoa
+
+    def __init__(self, obrigatorios, espera=2.0):
+        self.obrigatorios = set(obrigatorios)
+        self.espera = espera
+        self._zerar()
+
+    def _zerar(self):
+        self.quadros = 0
+        self.ultima_vez = None
+        self.falta = self.obrigatorios
+        self.registrada = False
+
+    def atualizar(self, agora, vistos, confirmados):
+        """Devolve o conjunto do que faltou quando a passagem termina; antes disso, None."""
+        if vistos:
+            self.quadros += 1
+            self.ultima_vez = agora
+            falta = self.obrigatorios - set(confirmados)
+            if len(falta) < len(self.falta):
+                self.falta = falta
+        elif self.ultima_vez is not None and agora - self.ultima_vez >= self.espera:
+            return self.encerrar()
+        return None
+
+    def registrar_agora(self, confirmados):
+        """Decisão pedida pela pessoa. A passagem em curso não é registrada de novo ao terminar."""
+        self.registrada = self.ultima_vez is not None
+        return self.obrigatorios - set(confirmados)
+
+    def encerrar(self):
+        falta = self.falta if self.quadros >= self.QUADROS_MINIMOS and not self.registrada else None
+        self._zerar()
+        return falta

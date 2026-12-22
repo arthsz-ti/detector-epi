@@ -7,3 +7,4 @@ runs/
 *.mp4
 *.avi
 *.pt
+historico.db*

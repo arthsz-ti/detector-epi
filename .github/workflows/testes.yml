@@ -5,10 +5,22 @@ permissions:
 jobs:
   testes:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m py_compile detector_epi.py filtro.py
-      - run: python -m unittest -v
+      - run: pip install "sqlalchemy>=2.0.30,<3" "psycopg[binary]"
+      - run: python -m py_compile *.py
+      - run: xvfb-run -a python -m unittest -v
+      - name: testes no PostgreSQL
+        run: python -m unittest -v
+        env:
+          BANCO_DE_TESTE: postgres://postgres@localhost:5432/postgres
