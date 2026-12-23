@@ -21,9 +21,13 @@ class SobreposicaoTest(unittest.TestCase):
 
 
 class ConfirmadorTest(unittest.TestCase):
-    def passar(self, c, quadros, conf, obrigatorios=(CAPACETE,)):
+    def setUp(self):
+        self.agora = 100.0
+
+    def passar(self, c, quadros, conf, obrigatorios=(CAPACETE,), fps=10):
         for _ in range(quadros):
-            saida = c.atualizar(conf, obrigatorios)
+            self.agora += 1 / fps
+            saida = c.atualizar(self.agora, conf, obrigatorios)
         return saida
 
     def test_um_quadro_nao_confirma(self):
@@ -43,6 +47,15 @@ class ConfirmadorTest(unittest.TestCase):
         self.assertIn(CAPACETE, self.passar(c, 3, {})[0])
         self.assertEqual(self.passar(c, JANELA_FRAMES, {}), ({}, set()))
         self.assertEqual(c.conf_suave[CAPACETE], 0)
+
+    def test_computador_lento_nao_passa_a_liberacao_para_a_proxima_pessoa(self):
+        c = Confirmador(5)
+        self.assertIn(CAPACETE, self.passar(c, 6, {CAPACETE: .9}, fps=2)[0])
+        self.assertEqual(self.passar(c, 3, {}, fps=2), ({}, set()))
+        self.assertEqual(self.passar(c, 1, {CAPACETE: .9}, fps=2), ({}, {CAPACETE}))
+
+    def test_menos_de_um_quadro_por_segundo_ainda_confirma(self):
+        self.assertIn(CAPACETE, self.passar(Confirmador(5), 3, {CAPACETE: .9}, fps=.8)[0])
 
 
 class SituacaoTest(unittest.TestCase):
