@@ -9,6 +9,10 @@ from collections import defaultdict, deque
 
 JANELA_FRAMES = 15
 
+# Um EPI que some por mais tempo que isso deixa de valer. A janela conta quadros: em computador
+# lento, sozinha, ela manteria a liberação de uma pessoa por vários segundos na próxima.
+SEGUNDOS_SEM_VER = 1.0
+
 # Quantos quadros da janela cada EPI precisa ter para ser confirmado.
 FRAMES_MINIMOS = {
     0: 3,
@@ -77,20 +81,25 @@ class Confirmador:
         self.historico = [deque(maxlen=JANELA_FRAMES) for _ in range(total_classes)]
         self.melhor_conf = [0.0] * total_classes
         self.sem_deteccao = [0] * total_classes
+        self.visto_em = [0.0] * total_classes
         self.conf_suave = {i: 0.0 for i in range(total_classes)}
 
-    def atualizar(self, conf_frame, obrigatorios):
-        """conf_frame: {classe: confiança} do quadro atual.
+    def atualizar(self, agora, conf_frame, obrigatorios):
+        """agora: segundos. conf_frame: {classe: confiança} do quadro atual.
 
         Devolve ({classe: confiança} confirmados, {classes} aguardando).
         """
         for idx in range(self.total):
             presente = idx in conf_frame
+            seguido = presente and self.sem_deteccao[idx] == 0
+            if not seguido and agora - self.visto_em[idx] > SEGUNDOS_SEM_VER:
+                self.historico[idx].clear()
             self.historico[idx].append(presente)
             if presente:
                 self.melhor_conf[idx] = max(self.melhor_conf[idx], conf_frame[idx])
                 self.conf_suave[idx] = self.conf_suave[idx] * 0.6 + conf_frame[idx] * 0.4
                 self.sem_deteccao[idx] = 0
+                self.visto_em[idx] = agora
                 continue
             self.sem_deteccao[idx] += 1
             fator = 1.0 - self.sem_deteccao[idx] / FRAMES_DECAIMENTO.get(idx, 10)

@@ -373,7 +373,7 @@ def mostrar_historico(pai, historico):
     TelaHistorico(pai, historico, EPIS_POR_CARGO)
 
 
-def selecionar_cargo(historico=None):
+def selecionar_cargo(historico=None, aviso=None):
     escolha = {"valor": None}
     root = tk.Tk()
     root.title("Detector de EPI")
@@ -435,11 +435,17 @@ def selecionar_cargo(historico=None):
     tk.Label(root, text="Dica: pressione F para tela cheia  |  Q para voltar ao menu",
              font=("Consolas", 8), bg=FUNDO, fg=APOIO).pack(side="bottom", pady=10)
 
+    if aviso:
+        root.after(100, lambda: messagebox.showerror("Detector de EPI", aviso, parent=root))
     root.mainloop()
     return escolha["valor"]
 
 
 # ─── Loop de detecção ──────────────────────────────────────────────────────────
+
+class FalhaNaDeteccao(Exception):
+    """Não deu para começar ou continuar. A mensagem diz à pessoa o que fazer."""
+
 
 def rodar_deteccao(cargo, camera_idx=CAMERA_INDEX, fullscreen=False, video=None, som=False, historico=None):
     nomes = [NOME_EPI[i] for i in EPIS_POR_CARGO[cargo]]
@@ -447,8 +453,7 @@ def rodar_deteccao(cargo, camera_idx=CAMERA_INDEX, fullscreen=False, video=None,
     print("[INFO] F = tela cheia/normal  |  R = registrar agora  |  Q = voltar ao menu\n")
 
     if not os.path.isfile(MODELO):
-        print("[ERRO] Falta o modelo treinado em modelo/epi.pt. Veja o README.")
-        return False
+        raise FalhaNaDeteccao("Falta o modelo treinado em modelo/epi.pt. Veja o README.")
 
     from ultralytics import YOLO, settings  # demora a carregar: só quando vai usar
     settings.update({"sync": False})  # sem estatística de uso para o fabricante
@@ -461,8 +466,9 @@ def rodar_deteccao(cargo, camera_idx=CAMERA_INDEX, fullscreen=False, video=None,
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, ALTURA_CAM)
 
     if not cap.isOpened():
-        print("[ERRO] Nao foi possivel abrir " + ("o video." if video else "a camera."))
-        return False
+        raise FalhaNaDeteccao(f"Não foi possível abrir o vídeo {video}." if video else
+                              "A câmera não abriu. Confira o cabo, feche outros programas que a usam "
+                              "ou rode com --camera 1.")
 
     confirmador = Confirmador(len(CLASS_NAMES))
 
@@ -486,6 +492,7 @@ def rodar_deteccao(cargo, camera_idx=CAMERA_INDEX, fullscreen=False, video=None,
 
     ultimo_log   = 0.0
     voltar       = False
+    camera_caiu  = False
     btn_rect     = None
     is_fullscreen = fullscreen
     clicou       = {"flag": False}
@@ -511,7 +518,9 @@ def rodar_deteccao(cargo, camera_idx=CAMERA_INDEX, fullscreen=False, video=None,
     while True:
         ok, frame = cap.read()
         if not ok:
-            print("[INFO] Fim do video." if video else "[ERRO] Falha ao capturar frame.")
+            camera_caiu = not video
+            if video:
+                print("[INFO] Fim do video.")
             break
 
         agora = time.time()
@@ -543,7 +552,7 @@ def rodar_deteccao(cargo, camera_idx=CAMERA_INDEX, fullscreen=False, video=None,
                 if cls not in conf_frame or conf > conf_frame[cls]:
                     conf_frame[cls] = conf
 
-        epis_conf, epis_aguardando = confirmador.atualizar(conf_frame, epis_obrigatorios)
+        epis_conf, epis_aguardando = confirmador.atualizar(agora, conf_frame, epis_obrigatorios)
         registrar(passagem.atualizar(agora, conf_frame, epis_conf))
 
         for cls, conf, x1, y1, x2, y2 in deteccoes_filtradas:
@@ -604,6 +613,8 @@ def rodar_deteccao(cargo, camera_idx=CAMERA_INDEX, fullscreen=False, video=None,
     gravador.shutdown()  # espera a última gravação
     cap.release()
     cv2.destroyAllWindows()
+    if camera_caiu:
+        raise FalhaNaDeteccao("A câmera parou de responder. Confira o cabo e clique em INICIAR de novo.")
     return voltar
 
 
@@ -623,15 +634,24 @@ if __name__ == "__main__":
     historico = abrir_historico()
 
     if args.cargo:
-        rodar_deteccao(args.cargo, camera_idx=args.camera, fullscreen=args.fullscreen,
-                       video=args.video, som=args.som, historico=historico)
+        try:
+            rodar_deteccao(args.cargo, camera_idx=args.camera, fullscreen=args.fullscreen,
+                           video=args.video, som=args.som, historico=historico)
+        except FalhaNaDeteccao as erro:
+            sys.exit(f"[ERRO] {erro}")
     else:
+        aviso = None
         while True:
-            cargo = selecionar_cargo(historico)
+            cargo = selecionar_cargo(historico, aviso)
+            aviso = None
             if cargo is None:
                 print("[INFO] Encerrando.")
                 break
-            if not rodar_deteccao(cargo, camera_idx=args.camera,
-                                  fullscreen=args.fullscreen,
-                                  video=args.video, som=args.som, historico=historico):
-                break
+            try:
+                if not rodar_deteccao(cargo, camera_idx=args.camera,
+                                      fullscreen=args.fullscreen,
+                                      video=args.video, som=args.som, historico=historico):
+                    break
+            except FalhaNaDeteccao as erro:
+                print(f"[ERRO] {erro}")
+                aviso = str(erro)
